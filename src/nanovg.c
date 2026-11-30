@@ -402,8 +402,10 @@ void nvgEndFrame(NVGcontext* ctx)
 		ctx->fontImages[ctx->fontImageIdx] = 0;
 		int i, j, iw, ih;
 		// delete images that smaller than current one
-		if (fontImage == 0)
+		if (fontImage == 0) {
+			ctx->fontImageIdx = 0;
 			return;
+		}
 		nvgImageSize(ctx, fontImage, &iw, &ih);
 		for (i = j = 0; i < ctx->fontImageIdx; i++) {
 			if (ctx->fontImages[i] != 0) {
@@ -2420,6 +2422,7 @@ static void nvg__flushTextTexture(NVGcontext* ctx)
 static int nvg__allocTextAtlas(NVGcontext* ctx)
 {
 	int iw, ih;
+	int newImage;
 	nvg__flushTextTexture(ctx);
 	if (ctx->fontImageIdx >= NVG_MAX_FONTIMAGES-1)
 		return 0;
@@ -2434,10 +2437,14 @@ static int nvg__allocTextAtlas(NVGcontext* ctx)
 			iw *= 2;
 		if (iw > NVG_MAX_FONTIMAGE_SIZE || ih > NVG_MAX_FONTIMAGE_SIZE)
 			iw = ih = NVG_MAX_FONTIMAGE_SIZE;
-		ctx->fontImages[ctx->fontImageIdx+1] = ctx->params.renderCreateTexture(ctx->params.userPtr, NVG_TEXTURE_ALPHA, iw, ih, 0, NULL);
+		newImage = ctx->params.renderCreateTexture(ctx->params.userPtr, NVG_TEXTURE_ALPHA, iw, ih, 0, NULL);
+		if (newImage == 0)
+			return 0;
+		ctx->fontImages[ctx->fontImageIdx+1] = newImage;
 	}
+	if (!fonsResetAtlas(ctx->fs, iw, ih))
+		return 0;
 	++ctx->fontImageIdx;
-	fonsResetAtlas(ctx->fs, iw, ih);
 	return 1;
 }
 
