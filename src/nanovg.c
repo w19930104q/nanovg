@@ -49,6 +49,12 @@
 #ifndef NVG_MAX_STATES
 #define NVG_MAX_STATES 32
 #endif
+#ifndef NVG_MAX_RECORD_STEPS
+#define NVG_MAX_RECORD_STEPS 32
+#endif
+#ifndef NVG_MAX_RECORD_FRAMES
+#define NVG_MAX_RECORD_FRAMES 4
+#endif
 
 #define NVG_KAPPA90 0.5522847493f	// Length proportional to radius of a cubic bezier handle for 90deg arcs.
 
@@ -70,27 +76,6 @@ enum NVGpointFlags
 	NVG_PT_BEVEL = 0x04,
 	NVG_PR_INNERBEVEL = 0x08,
 };
-
-struct NVGstate {
-	NVGcompositeOperationState compositeOperation;
-	int shapeAntiAlias;
-	NVGpaint fill;
-	NVGpaint stroke;
-	float strokeWidth;
-	float miterLimit;
-	int lineJoin;
-	int lineCap;
-	float alpha;
-	float xform[6];
-	NVGscissor scissor;
-	float fontSize;
-	float letterSpacing;
-	float lineHeight;
-	float fontBlur;
-	int textAlign;
-	int fontId;
-};
-typedef struct NVGstate NVGstate;
 
 struct NVGpoint {
 	float x,y;
@@ -115,6 +100,21 @@ struct NVGpathCache {
 };
 typedef struct NVGpathCache NVGpathCache;
 
+struct NVGstateRecord {
+	const char* label;
+	NVGstate state;
+};
+typedef struct NVGstateRecord NVGstateRecord;
+
+struct NVGstateRecorder {
+	int enabled;
+	int currentFrame;
+	int maxFrames;
+	int stepCount[NVG_MAX_RECORD_FRAMES];
+	NVGstateRecord steps[NVG_MAX_RECORD_FRAMES][NVG_MAX_RECORD_STEPS];
+};
+typedef struct NVGstateRecorder NVGstateRecorder;
+
 struct NVGcontext {
 	NVGparams params;
 	float* commands;
@@ -135,6 +135,7 @@ struct NVGcontext {
 	int fillTriCount;
 	int strokeTriCount;
 	int textTriCount;
+	NVGstateRecorder recorder;
 };
 
 static float nvg__sqrtf(float a) { return sqrtf(a); }
@@ -630,8 +631,12 @@ static void nvg__setPaintColor(NVGpaint* p, NVGcolor color)
 // State handling
 void nvgSave(NVGcontext* ctx)
 {
-	if (ctx->nstates >= NVG_MAX_STATES)
+	if (ctx->nstates >= NVG_MAX_STATES) {
+		fprintf(stderr, "NVG WARNING: nvgSave() state stack overflow (%d max). "
+		        "Use nvgSaveState()/nvgRestoreState() for deep nesting.\n",
+		        NVG_MAX_STATES);
 		return;
+	}
 	if (ctx->nstates > 0)
 		memcpy(&ctx->states[ctx->nstates], &ctx->states[ctx->nstates-1], sizeof(NVGstate));
 	ctx->nstates++;
@@ -669,6 +674,111 @@ void nvgReset(NVGcontext* ctx)
 	state->fontBlur = 0.0f;
 	state->textAlign = NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE;
 	state->fontId = 0;
+}
+
+void nvgSaveState(NVGcontext* ctx, NVGstate* dst)
+{
+	NVGstate* state = nvg__getState(ctx);
+	memcpy(dst, state, sizeof(NVGstate));
+}
+
+void nvgRestoreState(NVGcontext* ctx, const NVGstate* src)
+{
+	NVGstate* state = nvg__getState(ctx);
+	memcpy(state, src, sizeof(NVGstate));
+}
+
+void nvgStateRecordBegin(NVGcontext* ctx, int maxFrames)
+{
+	if (maxFrames > NVG_MAX_RECORD_FRAMES)
+		maxFrames = NVG_MAX_RECORD_FRAMES;
+	if (maxFrames < 1)
+		maxFrames = 1;
+	ctx->recorder.enabled = 1;
+	ctx->recorder.currentFrame = 0;
+	ctx->recorder.maxFrames = maxFrames;
+	memset(ctx->recorder.stepCount, 0, sizeof(ctx->recorder.stepCount));
+	memset(ctx->recorder.steps, 0, sizeof(ctx->recorder.steps));
+}
+
+void nvgStateRecordStep(NVGcontext* ctx, const char* label)
+{
+	int f, s;
+	if (!ctx->recorder.enabled)
+		return;
+	f = ctx->recorder.currentFrame;
+	if (f >= ctx->recorder.maxFrames)
+		return;
+	s = ctx->recorder.stepCount[f];
+	if (s >= NVG_MAX_RECORD_STEPS)
+		return;
+	ctx->recorder.steps[f][s].label = label;
+	nvgSaveState(ctx, &ctx->recorder.steps[f][s].state);
+	ctx->recorder.stepCount[f]++;
+}
+
+void nvgStateRecordEnd(NVGcontext* ctx)
+{
+	int f, s;
+	NVGstate *a, *b;
+	if (!ctx->recorder.enabled)
+		return;
+	ctx->recorder.enabled = 0;
+
+	// If only one frame was recorded, just dump it.
+	// If two or more, diff each frame against frame 0.
+	for (f = 0; f < ctx->recorder.maxFrames; f++) {
+		int n = ctx->recorder.stepCount[f];
+		if (f == 0) {
+			fprintf(stderr, "=== NVG state record: frame 0 (baseline), %d steps ===\n", n);
+			for (s = 0; s < n; s++) {
+				fprintf(stderr, "  step %d \"%s\"\n", s, ctx->recorder.steps[f][s].label);
+			}
+		} else {
+			fprintf(stderr, "=== NVG state record: frame %d vs frame 0 ===\n", f);
+			n = ctx->recorder.stepCount[f];
+			for (s = 0; s < n; s++) {
+				const char *label = ctx->recorder.steps[f][s].label;
+				if (s < ctx->recorder.stepCount[0] &&
+				    strcmp(label, ctx->recorder.steps[0][s].label) == 0) {
+					int drift = 0;
+					a = &ctx->recorder.steps[0][s].state;
+					b = &ctx->recorder.steps[f][s].state;
+#define NVG_DIFF_FIELD(fld) do { if (memcmp(&a->fld, &b->fld, sizeof(a->fld)) != 0) { \
+	fprintf(stderr, "  DRIFT step \"%s\": " #fld " differs\n", label); drift = 1; } } while(0)
+					NVG_DIFF_FIELD(compositeOperation);
+					NVG_DIFF_FIELD(shapeAntiAlias);
+					NVG_DIFF_FIELD(fill);
+					NVG_DIFF_FIELD(stroke);
+					NVG_DIFF_FIELD(strokeWidth);
+					NVG_DIFF_FIELD(miterLimit);
+					NVG_DIFF_FIELD(lineJoin);
+					NVG_DIFF_FIELD(lineCap);
+					NVG_DIFF_FIELD(alpha);
+					NVG_DIFF_FIELD(xform);
+					NVG_DIFF_FIELD(scissor);
+					NVG_DIFF_FIELD(fontSize);
+					NVG_DIFF_FIELD(letterSpacing);
+					NVG_DIFF_FIELD(lineHeight);
+					NVG_DIFF_FIELD(fontBlur);
+					NVG_DIFF_FIELD(textAlign);
+					NVG_DIFF_FIELD(fontId);
+#undef NVG_DIFF_FIELD
+					if (!drift)
+						fprintf(stderr, "  step \"%s\": OK (no drift)\n", label);
+				} else {
+					fprintf(stderr, "  step \"%s\": label mismatch or missing in baseline\n", label);
+				}
+			}
+		}
+	}
+
+	// Advance to next frame pair
+	ctx->recorder.currentFrame++;
+	if (ctx->recorder.currentFrame >= ctx->recorder.maxFrames) {
+		ctx->recorder.currentFrame = 0;
+		memset(ctx->recorder.stepCount, 0, sizeof(ctx->recorder.stepCount));
+	}
 }
 
 // State setting

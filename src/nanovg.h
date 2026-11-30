@@ -229,6 +229,46 @@ void nvgRestore(NVGcontext* ctx);
 // Resets current render state to default values. Does not affect the render state stack.
 void nvgReset(NVGcontext* ctx);
 
+typedef struct NVGstate NVGstate;
+
+// Saves the *complete* current render state (drawing styles, text styles,
+// transform, and clipping) into a user-allocated buffer of NVGstate size.
+// Unlike nvgSave(), this bypasses the state stack and is unaffected by
+// nesting depth — call nvgRestoreState() to roll back to this snapshot
+// at any point regardless of how many nvgSave/nvgRestore pairs have
+// been interleaved.
+void nvgSaveState(NVGcontext* ctx, NVGstate* dst);
+
+// Restores all render state from a snapshot previously captured by
+// nvgSaveState().  The restore is atomic: drawing styles, text styles,
+// transform, and clipping are all replaced simultaneously from the
+// snapshot, so no partial state can leak.
+void nvgRestoreState(NVGcontext* ctx, const NVGstate* src);
+
+// State recording for diagnostics.  Recording captures the full render
+// state at each labelled step so that two passes (e.g. a correct and a
+// drifting render) can be compared side-by-side.
+//
+// Typical usage:
+//   nvgStateRecordBegin(ctx, 2);
+//   // frame 0 — baseline
+//   nvgStateRecordStep(ctx, "base");
+//   nvgSave(ctx);  nvgStateRecordStep(ctx, "push-a");
+//   nvgSave(ctx);  nvgStateRecordStep(ctx, "push-b");
+//   // ... set text + clip ...
+//   nvgStateRecordStep(ctx, "text");
+//   nvgStateRecordStep(ctx, "clip");
+//   nvgRestore(ctx);  nvgStateRecordStep(ctx, "pop-b");
+//   nvgRestore(ctx);  nvgStateRecordStep(ctx, "pop-a");
+//   nvgStateRecordStep(ctx, "render");
+//   // frame 1 — after suspected drift
+//   nvgStateRecordStep(ctx, "base");
+//   ... same sequence ...
+//   nvgStateRecordEnd(ctx);  // writes diff report to stderr
+void nvgStateRecordBegin(NVGcontext* ctx, int maxFrames);
+void nvgStateRecordStep(NVGcontext* ctx, const char* label);
+void nvgStateRecordEnd(NVGcontext* ctx);
+
 //
 // Render styles
 //
@@ -637,6 +677,29 @@ struct NVGscissor {
 	float extent[2];
 };
 typedef struct NVGscissor NVGscissor;
+
+// Complete render state — drawing styles, text styles, transform, and clipping.
+// Use nvgSaveState() / nvgRestoreState() to snapshot and restore this atomically.
+struct NVGstate {
+	NVGcompositeOperationState compositeOperation;
+	int shapeAntiAlias;
+	NVGpaint fill;
+	NVGpaint stroke;
+	float strokeWidth;
+	float miterLimit;
+	int lineJoin;
+	int lineCap;
+	float alpha;
+	float xform[6];
+	NVGscissor scissor;
+	float fontSize;
+	float letterSpacing;
+	float lineHeight;
+	float fontBlur;
+	int textAlign;
+	int fontId;
+};
+typedef struct NVGstate NVGstate;
 
 struct NVGvertex {
 	float x,y,u,v;
