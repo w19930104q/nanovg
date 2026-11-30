@@ -937,20 +937,69 @@ static int glnvg__convertPaint(GLNVGcontext* gl, GLNVGfragUniforms* frag, NVGpai
 	frag->strokeThr = strokeThr;
 
 	if (paint->image != 0) {
+		int hasAtlas = (paint->atlasSize[0] > 0.0f && paint->atlasSize[1] > 0.0f);
 		tex = glnvg__findTexture(gl, paint->image);
 		if (tex == NULL) return 0;
-		if ((tex->flags & NVG_IMAGE_FLIPY) != 0) {
-			float m1[6], m2[6];
-			nvgTransformTranslate(m1, 0.0f, frag->extent[1] * 0.5f);
-			nvgTransformMultiply(m1, paint->xform);
-			nvgTransformScale(m2, 1.0f, -1.0f);
-			nvgTransformMultiply(m2, m1);
-			nvgTransformTranslate(m1, 0.0f, -frag->extent[1] * 0.5f);
-			nvgTransformMultiply(m1, m2);
-			nvgTransformInverse(invxform, m1);
-		} else {
-			nvgTransformInverse(invxform, paint->xform);
+
+		// Build paint xform with optional per-pattern flip
+		{
+			float paintXform[6];
+			memcpy(paintXform, paint->xform, sizeof(paintXform));
+
+			// Handle NVG_IMAGE_FLIPX/Y from patternFlags
+			if (paint->patternFlags & NVG_IMAGE_FLIPX) {
+				float m1[6], m2[6];
+				nvgTransformTranslate(m1, paint->extent[0] * 0.5f, 0.0f);
+				nvgTransformMultiply(m1, paintXform);
+				nvgTransformScale(m2, -1.0f, 1.0f);
+				nvgTransformMultiply(m2, m1);
+				nvgTransformTranslate(m1, -paint->extent[0] * 0.5f, 0.0f);
+				nvgTransformMultiply(m1, m2);
+				memcpy(paintXform, m1, sizeof(paintXform));
+			}
+			if (paint->patternFlags & NVG_IMAGE_FLIPY) {
+				float m1[6], m2[6];
+				nvgTransformTranslate(m1, 0.0f, paint->extent[1] * 0.5f);
+				nvgTransformMultiply(m1, paintXform);
+				nvgTransformScale(m2, 1.0f, -1.0f);
+				nvgTransformMultiply(m2, m1);
+				nvgTransformTranslate(m1, 0.0f, -paint->extent[1] * 0.5f);
+				nvgTransformMultiply(m1, m2);
+				memcpy(paintXform, m1, sizeof(paintXform));
+			}
+
+			// Handle NVG_IMAGE_FLIPY from texture flags (legacy)
+			if ((tex->flags & NVG_IMAGE_FLIPY) != 0) {
+				float m1[6], m2[6];
+				nvgTransformTranslate(m1, 0.0f, paint->extent[1] * 0.5f);
+				nvgTransformMultiply(m1, paintXform);
+				nvgTransformScale(m2, 1.0f, -1.0f);
+				nvgTransformMultiply(m2, m1);
+				nvgTransformTranslate(m1, 0.0f, -paint->extent[1] * 0.5f);
+				nvgTransformMultiply(m1, m2);
+				memcpy(paintXform, m1, sizeof(paintXform));
+			}
+
+			nvgTransformInverse(invxform, paintXform);
 		}
+
+		// Handle atlas sub-region: bake atlas offset+scale and extent into paintMat
+		if (hasAtlas) {
+			float atlasMat[6];
+			nvgTransformIdentity(atlasMat);
+			// Scale from extent-normalized coords to atlas-subregion coords
+			atlasMat[0] = paint->atlasSize[0] / (tex->width * paint->extent[0]);
+			atlasMat[3] = paint->atlasSize[1] / (tex->height * paint->extent[1]);
+			// Offset to atlas position within the full texture
+			atlasMat[4] = paint->atlasOffset[0] / tex->width;
+			atlasMat[5] = paint->atlasOffset[1] / tex->height;
+			// Combine: invxform = atlasMat * invxform
+			nvgTransformPremultiply(invxform, atlasMat);
+			// Use identity extent since it's baked into paintMat
+			frag->extent[0] = 1.0f;
+			frag->extent[1] = 1.0f;
+		}
+
 		frag->type = NSVG_SHADER_FILLIMG;
 
 		#if NANOVG_GL_USE_UNIFORMBUFFER
@@ -964,7 +1013,6 @@ static int glnvg__convertPaint(GLNVGcontext* gl, GLNVGfragUniforms* frag, NVGpai
 		else
 			frag->texType = 2.0f;
 		#endif
-//		printf("frag->texType = %d\n", frag->texType);
 	} else {
 		frag->type = NSVG_SHADER_FILLGRAD;
 		frag->radius = paint->radius;

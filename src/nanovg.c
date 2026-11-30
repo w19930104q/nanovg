@@ -779,6 +779,12 @@ void nvgStrokePaint(NVGcontext* ctx, NVGpaint paint)
 	NVGstate* state = nvg__getState(ctx);
 	state->stroke = paint;
 	nvgTransformMultiply(state->stroke.xform, state->xform);
+	if (paint.image != 0 && paint.image == state->fill.image) {
+		memcpy(state->fill.xform, state->stroke.xform, sizeof(state->stroke.xform));
+		memcpy(state->fill.atlasOffset, state->stroke.atlasOffset, sizeof(state->stroke.atlasOffset));
+		memcpy(state->fill.atlasSize, state->stroke.atlasSize, sizeof(state->stroke.atlasSize));
+		state->fill.patternFlags = state->stroke.patternFlags;
+	}
 }
 
 void nvgFillColor(NVGcontext* ctx, NVGcolor color)
@@ -792,6 +798,12 @@ void nvgFillPaint(NVGcontext* ctx, NVGpaint paint)
 	NVGstate* state = nvg__getState(ctx);
 	state->fill = paint;
 	nvgTransformMultiply(state->fill.xform, state->xform);
+	if (paint.image != 0 && paint.image == state->stroke.image) {
+		memcpy(state->stroke.xform, state->fill.xform, sizeof(state->fill.xform));
+		memcpy(state->stroke.atlasOffset, state->fill.atlasOffset, sizeof(state->fill.atlasOffset));
+		memcpy(state->stroke.atlasSize, state->fill.atlasSize, sizeof(state->fill.atlasSize));
+		state->stroke.patternFlags = state->fill.patternFlags;
+	}
 }
 
 #ifndef NVG_NO_STB
@@ -941,15 +953,17 @@ NVGpaint nvgBoxGradient(NVGcontext* ctx,
 }
 
 
-NVGpaint nvgImagePattern(NVGcontext* ctx,
+NVGpaint nvgImagePatternEx(NVGcontext* ctx,
 								float cx, float cy, float w, float h, float angle,
-								int image, float alpha)
+								int image, float alpha,
+								float atlasX, float atlasY, float atlasW, float atlasH, int patternFlags)
 {
 	NVGpaint p;
 	NVG_NOTUSED(ctx);
 	memset(&p, 0, sizeof(p));
 
 	nvgTransformRotate(p.xform, angle);
+
 	p.xform[4] = cx;
 	p.xform[5] = cy;
 
@@ -958,9 +972,22 @@ NVGpaint nvgImagePattern(NVGcontext* ctx,
 
 	p.image = image;
 
+	p.atlasOffset[0] = atlasX;
+	p.atlasOffset[1] = atlasY;
+	p.atlasSize[0] = atlasW;
+	p.atlasSize[1] = atlasH;
+	p.patternFlags = patternFlags;
+
 	p.innerColor = p.outerColor = nvgRGBAf(1,1,1,alpha);
 
 	return p;
+}
+
+NVGpaint nvgImagePattern(NVGcontext* ctx,
+								float cx, float cy, float w, float h, float angle,
+								int image, float alpha)
+{
+	return nvgImagePatternEx(ctx, cx, cy, w, h, angle, image, alpha, 0, 0, 0, 0, 0);
 }
 
 // Scissoring

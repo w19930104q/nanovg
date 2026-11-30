@@ -50,6 +50,9 @@ struct NVGpaint {
 	NVGcolor innerColor;
 	NVGcolor outerColor;
 	int image;
+	float atlasOffset[2];
+	float atlasSize[2];
+	int patternFlags;
 };
 typedef struct NVGpaint NVGpaint;
 
@@ -142,6 +145,9 @@ enum NVGimageFlags {
 	NVG_IMAGE_FLIPY				= 1<<3,		// Flips (inverses) image in Y direction when rendered.
 	NVG_IMAGE_PREMULTIPLIED		= 1<<4,		// Image data has premultiplied alpha.
 	NVG_IMAGE_NEAREST			= 1<<5,		// Image interpolation is Nearest instead Linear
+	NVG_IMAGE_FLIPX				= 1<<6,		// Flips image in X direction when rendered.
+	NVG_IMAGE_CLAMPX			= 1<<7,		// Clamp image pattern in X direction.
+	NVG_IMAGE_CLAMPY			= 1<<8,		// Clamp image pattern in Y direction.
 };
 
 // Begin drawing a new frame
@@ -419,6 +425,13 @@ NVGpaint nvgRadialGradient(NVGcontext* ctx, float cx, float cy, float inr, float
 // The gradient is transformed by the current transform when it is passed to nvgFillPaint() or nvgStrokePaint().
 NVGpaint nvgImagePattern(NVGcontext* ctx, float ox, float oy, float ex, float ey,
 						 float angle, int image, float alpha);
+
+// Creates and returns an image pattern with extended options.
+// atlasX/Y and atlasW/H define a sub-rectangle of the source texture (in pixels, 0 = full image).
+// patternFlags is a combination of NVGimageFlags for per-pattern flip/clamp behavior.
+NVGpaint nvgImagePatternEx(NVGcontext* ctx, float ox, float oy, float ex, float ey,
+						 float angle, int image, float alpha,
+						 float atlasX, float atlasY, float atlasW, float atlasH, int patternFlags);
 
 //
 // Scissoring
