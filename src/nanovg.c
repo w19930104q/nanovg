@@ -637,6 +637,12 @@ void nvgSave(NVGcontext* ctx)
 	ctx->nstates++;
 }
 
+void nvgSaveResetScissor(NVGcontext* ctx)
+{
+	nvgSave(ctx);
+	nvgResetScissor(ctx);
+}
+
 void nvgRestore(NVGcontext* ctx)
 {
 	if (ctx->nstates <= 1)

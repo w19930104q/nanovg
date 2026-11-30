@@ -223,6 +223,11 @@ NVGcolor nvgHSLA(float h, float s, float l, unsigned char a);
 // A matching nvgRestore() must be used to restore the state.
 void nvgSave(NVGcontext* ctx);
 
+// Pushes and saves the current render state and resets scissor for nested viewports.
+// Use when entering a child viewport that must escape the parent's clipping region.
+// A matching nvgRestore() restores the parent state including its scissor.
+void nvgSaveResetScissor(NVGcontext* ctx);
+
 // Pops and restores current render state.
 void nvgRestore(NVGcontext* ctx);
 
