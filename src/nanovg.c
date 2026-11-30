@@ -2561,13 +2561,14 @@ void nvgTextBox(NVGcontext* ctx, float x, float y, float breakRowWidth, const ch
 			if (halign & NVG_ALIGN_LEFT)
 				nvgText(ctx, x, y, row->start, row->end);
 			else if (halign & NVG_ALIGN_CENTER)
-				nvgText(ctx, x + breakRowWidth*0.5f - row->width*0.5f, y, row->start, row->end);
+				nvgText(ctx, x + breakRowWidth*0.5f - (row->minx + row->maxx)*0.5f, y, row->start, row->end);
 			else if (halign & NVG_ALIGN_RIGHT)
-				nvgText(ctx, x + breakRowWidth - row->width, y, row->start, row->end);
+				nvgText(ctx, x + breakRowWidth - row->maxx, y, row->start, row->end);
 			y += lineh * state->lineHeight;
 		}
 		string = rows[nrows-1].next;
 	}
+
 
 	state->textAlign = oldAlign;
 }
@@ -2604,8 +2605,8 @@ int nvgTextGlyphPositions(NVGcontext* ctx, float x, float y, const char* string,
 		}
 		prevIter = iter;
 		positions[npos].str = iter.str;
-		positions[npos].x = iter.x * invscale;
-		positions[npos].minx = nvg__minf(iter.x, q.x0) * invscale;
+		positions[npos].x = q.x0 * invscale;
+		positions[npos].minx = q.x0 * invscale;
 		positions[npos].maxx = nvg__maxf(iter.nextx, q.x1) * invscale;
 		npos++;
 		if (npos >= maxPositions)
@@ -2724,15 +2725,15 @@ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, floa
 				// Skip white space until the beginning of the line
 				if (type == NVG_CHAR || type == NVG_CJK_CHAR) {
 					// The current char is the row so far
-					rowStartX = iter.x;
+					rowStartX = q.x0;
 					rowStart = iter.str;
 					rowEnd = iter.next;
 					rowWidth = iter.nextx - rowStartX;
-					rowMinX = q.x0 - rowStartX;
+					rowMinX = 0;
 					rowMaxX = q.x1 - rowStartX;
 					wordStart = iter.str;
-					wordStartX = iter.x;
-					wordMinX = q.x0 - rowStartX;
+					wordStartX = q.x0;
+					wordMinX = 0;
 					// Set null break point
 					breakEnd = rowStart;
 					breakWidth = 0.0;
@@ -2756,8 +2757,8 @@ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, floa
 				// track last beginning of a word
 				if ((ptype == NVG_SPACE && (type == NVG_CHAR || type == NVG_CJK_CHAR)) || type == NVG_CJK_CHAR) {
 					wordStart = iter.str;
-					wordStartX = iter.x;
-					wordMinX = q.x0;
+					wordStartX = q.x0;
+					wordMinX = 0;
 				}
 
 				// Break to new line when a character is beyond break width.
@@ -2774,15 +2775,15 @@ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, floa
 						nrows++;
 						if (nrows >= maxRows)
 							return nrows;
-						rowStartX = iter.x;
+						rowStartX = q.x0;
 						rowStart = iter.str;
 						rowEnd = iter.next;
 						rowWidth = iter.nextx - rowStartX;
-						rowMinX = q.x0 - rowStartX;
+						rowMinX = 0;
 						rowMaxX = q.x1 - rowStartX;
 						wordStart = iter.str;
-						wordStartX = iter.x;
-						wordMinX = q.x0 - rowStartX;
+						wordStartX = q.x0;
+						wordMinX = 0;
 					} else {
 						// Break the line from the end of the last word, and start new line from the beginning of the new.
 						rows[nrows].start = rowStart;
@@ -2799,7 +2800,7 @@ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, floa
 						rowStart = wordStart;
 						rowEnd = iter.next;
 						rowWidth = iter.nextx - rowStartX;
-						rowMinX = wordMinX - rowStartX;
+						rowMinX = 0;
 						rowMaxX = q.x1 - rowStartX;
 					}
 					// Set null break point
@@ -2898,9 +2899,9 @@ void nvgTextBoxBounds(NVGcontext* ctx, float x, float y, float breakRowWidth, co
 			if (halign & NVG_ALIGN_LEFT)
 				dx = 0;
 			else if (halign & NVG_ALIGN_CENTER)
-				dx = breakRowWidth*0.5f - row->width*0.5f;
+				dx = breakRowWidth*0.5f - (row->minx + row->maxx)*0.5f;
 			else if (halign & NVG_ALIGN_RIGHT)
-				dx = breakRowWidth - row->width;
+				dx = breakRowWidth - row->maxx;
 			rminx = x + row->minx + dx;
 			rmaxx = x + row->maxx + dx;
 			minx = nvg__minf(minx, rminx);
@@ -2914,6 +2915,9 @@ void nvgTextBoxBounds(NVGcontext* ctx, float x, float y, float breakRowWidth, co
 		string = rows[nrows-1].next;
 	}
 
+
+	// Ensure vertical bounds reflect full line spacing of the last row
+	maxy = nvg__maxf(maxy, y + rmaxy - lineh);
 	state->textAlign = oldAlign;
 
 	if (bounds != NULL) {
